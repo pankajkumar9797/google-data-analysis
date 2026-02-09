@@ -1,0 +1,448 @@
+@startuml ADK Data Intelligence Platform - Solution Architecture
+!theme plain
+skinparam componentStyle rectangle
+skinparam linetype ortho
+
+title Data Intelligence Platform with Google ADK
+footer Architecture v2.0 - Agent-Based Design
+
+' ============================================================================
+' USER INTERFACE LAYER
+' ============================================================================
+
+package "User Interfaces" <<Rectangle>> {
+    [Web App\n(React)] as WebApp
+    [Mobile App\n(React Native)] as MobileApp
+    [CLI Tool] as CLI
+    [Conversational AI\n(Voice/Chat)] as ChatBot
+    [BI Connectors\n(Tableau/PowerBI)] as BIConnector
+}
+
+' ============================================================================
+' ADK AGENT LAYER (NEW)
+' ============================================================================
+
+package "Google ADK Agent Layer" <<Cloud>> #LightBlue {
+    
+    package "Vertex AI Agent Engine" {
+        [Orchestrator Agent\n(LlmAgent)\nGemini 2.0] as OrchestratorAgent
+    }
+    
+    package "Specialized LLM Agents" {
+        [📥 Ingestion Agent\ncreate_connector()\nupload_file()\ncheck_job_status()] as IngestionAgent
+        
+        [📚 Catalog Agent\nsearch_datasets()\nget_schema()\nget_lineage()] as CatalogAgent
+        
+        [🔍 Query Agent\ntext_to_sql()\nexecute_sql()] as QueryAgent
+        
+        [🤖 MLOps Agent\ntrain_model()\ndeploy_model()] as MLOpsAgent
+        
+        [🔐 Governance Agent\nget_audit_logs()\ncheck_pii()] as GovernanceAgent
+    }
+    
+    package "Workflow Agents" {
+        [SequentialAgent\nETL Pipelines] as SeqAgent
+        [ParallelAgent\nBatch Processing] as ParAgent
+        [LoopAgent\nQuality Monitoring] as LoopAgent
+    }
+}
+
+' ============================================================================
+' API GATEWAY & AUTH
+' ============================================================================
+
+package "API Gateway & Auth" {
+    [API Gateway\n(Kong/AWS ALB)] as APIGateway
+    [Auth Service\n(OAuth2/JWT)] as AuthService
+    [Rate Limiter\n(Redis)] as RateLimiter
+}
+
+' ============================================================================
+' CORE PLATFORM SERVICES
+' ============================================================================
+
+package "Core Platform Services" {
+    
+    package "Data Ingestion Layer" {
+        [Ingestion API] as IngestionAPI
+        [Batch Processor\n(Celery)] as BatchProcessor
+        [Stream Processor\n(Kafka Streams)] as StreamProcessor
+        [Connector Registry] as ConnectorRegistry
+    }
+    
+    package "Data Catalog & Metadata" {
+        [Catalog API] as CatalogAPI
+        [Schema Inference\nEngine] as SchemaEngine
+        [Lineage Tracker] as LineageTracker
+        database "Metadata Store\n(PostgreSQL)" as MetadataDB
+        database "Lineage Graph\n(Neo4j)" as LineageGraph
+    }
+    
+    package "Data Processing Layer" {
+        [Wrangling API] as WranglingAPI
+        [Transformation\nEngine (Spark)] as TransformEngine
+        [Query Engine\n(Presto/Trino)] as QueryEngine
+    }
+    
+    package "ML & Advanced Analytics" {
+        [Model Training\nService] as ModelTraining
+        [Feature Store\nAPI] as FeatureStoreAPI
+        [Model Registry] as ModelRegistry
+        database "Model Artifacts\n(S3/MinIO)" as ModelStore
+    }
+    
+    package "Orchestration & Scheduling" {
+        [Job Scheduler\n(Airflow)] as Scheduler
+        [Workflow Engine] as WorkflowEngine
+        queue "Event Bus\n(Kafka)" as EventBus
+    }
+    
+    package "Monitoring & Governance" {
+        [Alert Manager] as AlertManager
+        [Audit Logger] as AuditLogger
+        [Data Quality\nMonitor] as DataQuality
+        [Access Control\nManager (RBAC)] as AccessControl
+    }
+}
+
+' ============================================================================
+' DATA STORAGE LAYER
+' ============================================================================
+
+package "Data Storage Layer" {
+    database "Raw Data Lake\n(S3/GCS)" as DataLake
+    database "Data Warehouse\n(BigQuery/ClickHouse)" as DataWarehouse
+    database "Cache Layer\n(Redis)" as CacheLayer
+    database "Feature Store\n(Feast)" as FeatureStore
+}
+
+' ============================================================================
+' EXTERNAL SYSTEMS
+' ============================================================================
+
+package "External Data Sources" {
+    [RDBMS Sources\n(MySQL/Postgres)] as RDBMS
+    [REST APIs] as RestAPIs
+    [Streaming Sources\n(Kafka)] as KafkaSource
+    [Cloud Storage\n(S3/GCS/Azure)] as CloudStorage
+}
+
+' ============================================================================
+' OBSERVABILITY STACK
+' ============================================================================
+
+package "Observability Stack" {
+    [Metrics\n(Prometheus)] as Prometheus
+    [Logs\n(ELK Stack)] as ELK
+    [Tracing\n(Jaeger)] as Jaeger
+    [Dashboards\n(Grafana)] as Grafana
+}
+
+' ============================================================================
+' CONNECTIONS - USER INTERFACES TO ADK
+' ============================================================================
+
+WebApp --> OrchestratorAgent : Natural Language
+MobileApp --> OrchestratorAgent : Natural Language
+CLI --> OrchestratorAgent : Commands
+ChatBot --> OrchestratorAgent : Voice/Text
+BIConnector --> APIGateway : ODBC/HTTPS
+
+' ============================================================================
+' CONNECTIONS - ORCHESTRATOR ROUTING
+' ============================================================================
+
+OrchestratorAgent --> IngestionAgent : Route: upload, connectors
+OrchestratorAgent --> CatalogAgent : Route: search, schema
+OrchestratorAgent --> QueryAgent : Route: analytics, SQL
+OrchestratorAgent --> MLOpsAgent : Route: models, training
+OrchestratorAgent --> GovernanceAgent : Route: audit, compliance
+
+OrchestratorAgent --> SeqAgent : ETL pipelines
+OrchestratorAgent --> ParAgent : Batch jobs
+OrchestratorAgent --> LoopAgent : Monitoring
+
+' ============================================================================
+' CONNECTIONS - AGENTS TO PLATFORM SERVICES (TOOLS)
+' ============================================================================
+
+IngestionAgent --> IngestionAPI : create_connector()
+IngestionAgent --> IngestionAPI : upload_file()
+IngestionAgent --> IngestionAPI : check_job_status()
+
+CatalogAgent --> CatalogAPI : search_datasets()
+CatalogAgent --> CatalogAPI : get_schema()
+CatalogAgent --> LineageTracker : get_lineage()
+
+QueryAgent --> QueryEngine : execute_sql()
+QueryAgent --> CatalogAPI : get_schema()
+
+MLOpsAgent --> ModelTraining : train_model()
+MLOpsAgent --> ModelRegistry : deploy_model()
+MLOpsAgent --> FeatureStoreAPI : get_features()
+
+GovernanceAgent --> AuditLogger : get_audit_logs()
+GovernanceAgent --> DataQuality : check_pii()
+
+' ============================================================================
+' CONNECTIONS - PLATFORM SERVICES INTERNAL
+' ============================================================================
+
+APIGateway --> AuthService : Validate Token
+AuthService --> AccessControl : Check Permissions
+APIGateway --> RateLimiter : Check Limits
+
+IngestionAPI --> BatchProcessor : Schedule Jobs
+IngestionAPI --> StreamProcessor : Stream Data
+BatchProcessor --> DataLake : Store Raw
+StreamProcessor --> DataLake : Store Raw
+BatchProcessor --> EventBus : data.ingested
+
+CatalogAPI --> MetadataDB : Store Metadata
+CatalogAPI --> SchemaEngine : Infer Schema
+LineageTracker --> LineageGraph : Store Lineage
+
+QueryEngine --> DataWarehouse : Query
+
+ModelTraining --> FeatureStoreAPI : Fetch Features
+ModelTraining --> ModelStore : Save Artifacts
+ModelTraining --> EventBus : model.trained
+
+Scheduler --> IngestionAPI : Schedule Ingestion
+Scheduler --> WranglingAPI : Schedule Transforms
+WorkflowEngine --> EventBus : Publish Events
+
+DataQuality --> AlertManager : Send Alerts
+AuditLogger --> ELK : Store Logs
+
+' ============================================================================
+' CONNECTIONS - EXTERNAL SOURCES
+' ============================================================================
+
+BatchProcessor --> RDBMS : Extract
+BatchProcessor --> CloudStorage : Extract
+BatchProcessor --> RestAPIs : Extract
+StreamProcessor --> KafkaSource : Consume
+
+' ============================================================================
+' CONNECTIONS - OBSERVABILITY
+' ============================================================================
+
+OrchestratorAgent --> Jaeger : Traces
+IngestionAgent --> Prometheus : Metrics
+CatalogAgent --> Prometheus : Metrics
+QueryAgent --> Prometheus : Metrics
+
+Prometheus --> Grafana : Visualize
+ELK --> Grafana : Query Logs
+
+' ============================================================================
+' NOTES
+' ============================================================================
+
+note right of OrchestratorAgent
+  **ADK Orchestrator:**
+  - Natural language understanding
+  - Intent classification
+  - Dynamic agent routing
+  - Context management
+  - Response synthesis
+end note
+
+note right of QueryAgent
+  **Text-to-SQL:**
+  - Schema-aware generation
+  - Presto/Trino dialect
+  - Result visualization
+  - Insight explanations
+end note
+
+note left of SeqAgent
+  **Workflow Agents:**
+  - SequentialAgent: Ordered ETL
+  - ParallelAgent: Batch processing
+  - LoopAgent: Continuous monitoring
+  - Deterministic execution
+end note
+
+note right of EventBus
+  **Event Types:**
+  - data.ingested
+  - data.transformed
+  - model.trained
+  - model.deployed
+  - alert.triggered
+end note
+
+@enduml
+
+' ============================================================================
+' ADK AGENT INTERACTION FLOW
+' ============================================================================
+
+@startuml ADK Agent Interaction Flow
+!theme plain
+autonumber
+
+title User Query Flow Through ADK Agents
+
+actor User
+participant "Conversational AI" as UI
+participant "Orchestrator Agent\n(Gemini 2.0)" as Orchestrator
+participant "Catalog Agent" as CatalogAgent
+participant "Query Agent" as QueryAgent
+participant "Query Engine\n(Presto)" as Presto
+participant "Data Warehouse" as DW
+
+User -> UI : "Show me total sales by region for last quarter"
+activate UI
+
+UI -> Orchestrator : Natural language query
+activate Orchestrator
+
+Orchestrator -> Orchestrator : Analyze intent\n(Analytics query)
+
+Orchestrator -> CatalogAgent : Find sales datasets
+activate CatalogAgent
+
+CatalogAgent -> CatalogAgent : search_datasets("sales")
+CatalogAgent --> Orchestrator : Found: sales_orders table\n{columns: region, amount, date}
+deactivate CatalogAgent
+
+Orchestrator -> QueryAgent : Generate and execute query
+activate QueryAgent
+
+QueryAgent -> QueryAgent : text_to_sql()\nGenerate SQL with schema context
+
+note right of QueryAgent
+  Generated SQL:
+  SELECT region, SUM(amount) as total_sales
+  FROM sales_orders
+  WHERE date >= '2025-10-01'
+  GROUP BY region
+  ORDER BY total_sales DESC
+end note
+
+QueryAgent -> Presto : execute_sql()
+activate Presto
+
+Presto -> DW : Query execution
+activate DW
+DW --> Presto : Results
+deactivate DW
+
+Presto --> QueryAgent : {rows: [...], execution_time: 250ms}
+deactivate Presto
+
+QueryAgent --> Orchestrator : Query results + insights
+deactivate QueryAgent
+
+Orchestrator -> Orchestrator : Synthesize response\nFormat for user
+
+Orchestrator --> UI : "Here are the total sales by region:\n1. West: $1.2M\n2. East: $980K\n..."
+deactivate Orchestrator
+
+UI --> User : Display results with chart
+deactivate UI
+
+@enduml
+
+' ============================================================================
+' ADK DEPLOYMENT ARCHITECTURE
+' ============================================================================
+
+@startuml ADK Deployment Architecture
+!theme plain
+
+title ADK Deployment on Google Cloud
+
+cloud "Google Cloud Platform" {
+    
+    package "Vertex AI" #LightBlue {
+        [Agent Engine Runtime\n(Managed)] as AgentEngine
+        [Gemini 2.0 API] as GeminiAPI
+        
+        package "Deployed Agents" {
+            [Orchestrator] as Orch
+            [Ingestion Agent] as IngAgent
+            [Catalog Agent] as CatAgent
+            [Query Agent] as QryAgent
+            [MLOps Agent] as MLAgent
+            [Governance Agent] as GovAgent
+        }
+    }
+    
+    package "GKE Cluster" {
+        package "platform namespace" {
+            [Ingestion API\n(3 pods)] as IngPods
+            [Catalog API\n(2 pods)] as CatPods
+            [Query Engine\n(5 workers)] as QueryPods
+            [Model Registry] as RegPods
+        }
+        
+        package "data namespace" {
+            database "PostgreSQL" as PG
+            database "Redis" as Redis
+            queue "Kafka" as Kafka
+        }
+        
+        package "monitoring namespace" {
+            [Prometheus] as Prom
+            [Grafana] as Graf
+            [Jaeger] as Jaeg
+        }
+    }
+    
+    package "Storage" {
+        storage "Cloud Storage\n(Data Lake)" as GCS
+        storage "BigQuery\n(Warehouse)" as BQ
+    }
+}
+
+rectangle "Users" {
+    actor "Web Users" as WebUser
+    actor "Mobile Users" as MobileUser
+    actor "CLI Users" as CLIUser
+}
+
+WebUser --> AgentEngine : HTTPS
+MobileUser --> AgentEngine : HTTPS
+CLIUser --> AgentEngine : gRPC
+
+AgentEngine --> GeminiAPI : LLM Inference
+
+Orch --> IngAgent : Route
+Orch --> CatAgent : Route
+Orch --> QryAgent : Route
+Orch --> MLAgent : Route
+Orch --> GovAgent : Route
+
+IngAgent --> IngPods : Tool calls
+CatAgent --> CatPods : Tool calls
+QryAgent --> QueryPods : execute_sql()
+MLAgent --> RegPods : Tool calls
+
+IngPods --> Kafka : Events
+CatPods --> PG : Metadata
+QueryPods --> BQ : Queries
+IngPods --> GCS : Raw data
+
+Orch --> Jaeg : Traces
+IngAgent --> Prom : Metrics
+
+note right of AgentEngine
+  **Vertex AI Agent Engine:**
+  - Auto-scaling
+  - Managed infrastructure
+  - Built-in auth (IAM)
+  - Low-latency inference
+end note
+
+note right of GKE Cluster
+  **Platform Services:**
+  - Horizontal Pod Autoscaler
+  - Service mesh (Istio)
+  - Multi-AZ deployment
+end note
+
+@enduml

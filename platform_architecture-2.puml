@@ -1,0 +1,1065 @@
+@startuml Web Data Analysis Platform - Solution Architecture
+!theme plain
+skinparam componentStyle rectangle
+skinparam linetype ortho
+
+' ============================================================================
+' OVERALL SYSTEM ARCHITECTURE
+' ============================================================================
+
+package "Client Layer" {
+    [Web App\n(React)] as WebApp
+    [Mobile App\n(React Native)] as MobileApp
+    [CLI Tool] as CLI
+    [BI Connectors\n(Tableau/PowerBI)] as BIConnector
+}
+
+package "API Gateway & Auth" {
+    [API Gateway\n(Kong/AWS ALB)] as APIGateway
+    [Auth Service\n(OAuth2/JWT)] as AuthService
+    [Rate Limiter\n(Redis)] as RateLimiter
+}
+
+package "Core Services" {
+    package "Data Ingestion Layer" {
+        [Ingestion API] as IngestionAPI
+        [Batch Processor\n(Celery)] as BatchProcessor
+        [Stream Processor\n(Kafka Streams)] as StreamProcessor
+        [Connector Registry] as ConnectorRegistry
+        database "Connector Configs\n(PostgreSQL)" as ConnectorDB
+    }
+    
+    package "Data Catalog & Metadata" {
+        [Catalog API] as CatalogAPI
+        [Schema Inference\nEngine] as SchemaEngine
+        [Lineage Tracker] as LineageTracker
+        database "Metadata Store\n(PostgreSQL)" as MetadataDB
+        database "Lineage Graph\n(Neo4j)" as LineageGraph
+    }
+    
+    package "Data Processing Layer" {
+        [Wrangling API] as WranglingAPI
+        [Transformation\nEngine (Spark)] as TransformEngine
+        [Query Engine\n(Presto/Trino)] as QueryEngine
+        [Notebook Runtime\n(JupyterLab)] as NotebookRuntime
+    }
+    
+    package "Analytics & Visualization" {
+        [Dashboard API] as DashboardAPI
+        [Visualization\nEngine] as VizEngine
+        [Export Service] as ExportService
+        database "Dashboard Store\n(PostgreSQL)" as DashboardDB
+    }
+    
+    package "ML & Advanced Analytics" {
+        [Model Training\nService] as ModelTraining
+        [Feature Store\nAPI] as FeatureStoreAPI
+        [Model Registry] as ModelRegistry
+        [Forecasting\nEngine] as ForecastEngine
+        [Simulation\nEngine] as SimulationEngine
+        database "Feature Store\n(DynamoDB)" as FeatureStoreDB
+        database "Model Artifacts\n(S3/MinIO)" as ModelStore
+    }
+    
+    package "Orchestration & Scheduling" {
+        [Job Scheduler\n(Airflow)] as Scheduler
+        [Workflow Engine] as WorkflowEngine
+        [Event Bus\n(Kafka)] as EventBus
+    }
+    
+    package "Monitoring & Governance" {
+        [Alert Manager] as AlertManager
+        [Audit Logger] as AuditLogger
+        [Data Quality\nMonitor] as DataQuality
+        [Access Control\nManager (RBAC)] as AccessControl
+        database "Audit Logs\n(Elasticsearch)" as AuditDB
+    }
+}
+
+package "Data Storage Layer" {
+    database "Raw Data Lake\n(S3/HDFS)" as DataLake
+    database "Processed Data\n(PostgreSQL/\nClickHouse)" as DataWarehouse
+    database "Cache Layer\n(Redis)" as CacheLayer
+    database "Time-Series DB\n(TimescaleDB)" as TimeSeriesDB
+    database "Object Storage\n(S3/MinIO)" as ObjectStorage
+}
+
+package "External Systems" {
+    [RDBMS Sources\n(MySQL/Postgres)] as RDBMS
+    [REST APIs] as RestAPIs
+    [Streaming Sources\n(Kafka)] as KafkaSource
+    [Cloud Storage\n(S3/GCS/Azure)] as CloudStorage
+}
+
+package "Observability Stack" {
+    [Metrics\n(Prometheus)] as Prometheus
+    [Logs\n(ELK Stack)] as ELK
+    [Tracing\n(Jaeger)] as Jaeger
+    [Monitoring\nDashboards\n(Grafana)] as Grafana
+}
+
+' ============================================================================
+' CONNECTIONS - CLIENT TO GATEWAY
+' ============================================================================
+
+WebApp --> APIGateway : HTTPS
+MobileApp --> APIGateway : HTTPS
+CLI --> APIGateway : HTTPS
+BIConnector --> APIGateway : HTTPS/ODBC
+
+APIGateway --> AuthService : Validate Token
+APIGateway --> RateLimiter : Check Limits
+RateLimiter --> CacheLayer : Store Counters
+
+' ============================================================================
+' CONNECTIONS - GATEWAY TO SERVICES
+' ============================================================================
+
+APIGateway --> IngestionAPI
+APIGateway --> CatalogAPI
+APIGateway --> WranglingAPI
+APIGateway --> DashboardAPI
+APIGateway --> FeatureStoreAPI
+APIGateway --> ModelRegistry
+
+' ============================================================================
+' CONNECTIONS - DATA INGESTION FLOW
+' ============================================================================
+
+IngestionAPI --> ConnectorRegistry : Manage Connectors
+IngestionAPI --> BatchProcessor : Schedule Jobs
+IngestionAPI --> StreamProcessor : Stream Data
+ConnectorRegistry --> ConnectorDB
+
+BatchProcessor --> RDBMS : Extract
+BatchProcessor --> CloudStorage : Extract
+BatchProcessor --> RestAPIs : Extract
+StreamProcessor --> KafkaSource : Consume
+
+BatchProcessor --> DataLake : Store Raw
+StreamProcessor --> DataLake : Store Raw
+BatchProcessor --> EventBus : ingest.completed
+StreamProcessor --> EventBus : ingest.completed
+
+' ============================================================================
+' CONNECTIONS - CATALOG & METADATA
+' ============================================================================
+
+IngestionAPI --> CatalogAPI : Register Dataset
+CatalogAPI --> SchemaEngine : Infer Schema
+CatalogAPI --> LineageTracker : Track Lineage
+CatalogAPI --> MetadataDB : Store Metadata
+LineageTracker --> LineageGraph : Store Lineage
+
+EventBus --> LineageTracker : Consume Events
+
+' ============================================================================
+' CONNECTIONS - DATA PROCESSING
+' ============================================================================
+
+WranglingAPI --> QueryEngine : Execute SQL
+WranglingAPI --> TransformEngine : Transform Data
+WranglingAPI --> NotebookRuntime : Run Notebooks
+
+QueryEngine --> DataWarehouse : Query
+QueryEngine --> DataLake : Query
+TransformEngine --> DataLake : Read
+TransformEngine --> DataWarehouse : Write
+NotebookRuntime --> DataWarehouse : Read/Write
+
+WranglingAPI --> EventBus : transform.completed
+
+' ============================================================================
+' CONNECTIONS - ANALYTICS & VISUALIZATION
+' ============================================================================
+
+DashboardAPI --> VizEngine : Render Charts
+DashboardAPI --> QueryEngine : Execute Queries
+DashboardAPI --> DashboardDB : Store Configs
+VizEngine --> ExportService : Export Reports
+
+ExportService --> ObjectStorage : Store Exports
+
+' ============================================================================
+' CONNECTIONS - ML & ADVANCED ANALYTICS
+' ============================================================================
+
+ModelTraining --> FeatureStoreAPI : Fetch Features
+FeatureStoreAPI --> FeatureStoreDB : Read/Write
+FeatureStoreAPI --> DataWarehouse : Query Features
+
+ModelTraining --> ModelRegistry : Register Model
+ModelRegistry --> ModelStore : Store Artifacts
+
+ForecastEngine --> FeatureStoreAPI : Get Features
+ForecastEngine --> ModelRegistry : Load Models
+ForecastEngine --> TimeSeriesDB : Store Forecasts
+
+SimulationEngine --> ModelRegistry : Load Models
+SimulationEngine --> DataWarehouse : Write Scenarios
+
+EventBus --> ModelTraining : trigger.training
+ModelTraining --> EventBus : model.trained
+
+' ============================================================================
+' CONNECTIONS - ORCHESTRATION
+' ============================================================================
+
+Scheduler --> IngestionAPI : Schedule Ingestion
+Scheduler --> WranglingAPI : Schedule Transforms
+Scheduler --> ModelTraining : Schedule Training
+Scheduler --> ForecastEngine : Schedule Forecasts
+
+WorkflowEngine --> EventBus : Publish Events
+EventBus --> WorkflowEngine : Subscribe Events
+
+' ============================================================================
+' CONNECTIONS - MONITORING & GOVERNANCE
+' ============================================================================
+
+DataQuality --> DataWarehouse : Validate Data
+DataQuality --> AlertManager : Send Alerts
+AlertManager --> EventBus : alert.triggered
+
+AccessControl --> AuthService : Validate Permissions
+AuditLogger --> AuditDB : Store Logs
+
+' Note: All services send telemetry data to observability stack
+' This is implemented via service mesh sidecars or SDK instrumentation
+IngestionAPI --> AuditLogger : Log Actions
+CatalogAPI --> AuditLogger : Log Actions
+WranglingAPI --> AuditLogger : Log Actions
+DashboardAPI --> AuditLogger : Log Actions
+ModelTraining --> AuditLogger : Log Actions
+
+IngestionAPI --> Prometheus : Export Metrics
+CatalogAPI --> Prometheus : Export Metrics
+WranglingAPI --> Prometheus : Export Metrics
+DashboardAPI --> Prometheus : Export Metrics
+ModelTraining --> Prometheus : Export Metrics
+
+Prometheus --> Grafana : Query Metrics
+ELK --> Grafana : Query Logs
+
+' ============================================================================
+' NOTES
+' ============================================================================
+
+note right of EventBus
+  **Event Types:**
+  - data.ingested
+  - data.transformed
+  - model.trained
+  - forecast.generated
+  - alert.triggered
+  - job.completed
+end note
+
+note right of DataLake
+  **Storage Strategy:**
+  - Raw: Immutable snapshots
+  - Partitioned by date
+  - Content-addressed (SHA-256)
+  - 90-day retention
+end note
+
+note right of APIGateway
+  **Cross-Cutting Concerns:**
+  - Authentication (OAuth2/JWT)
+  - Rate Limiting (100/hour)
+  - Request Validation
+  - Response Caching
+  - API Versioning (/v1, /v2)
+end note
+
+note left of Prometheus
+  **Observability Pattern:**
+  All services emit:
+  - Metrics (Prometheus format)
+  - Structured logs (JSON to ELK)
+  - Distributed traces (Jaeger)
+  - Audit events (to Audit Logger)
+  
+  Implementation via:
+  - Service mesh sidecars (Istio)
+  - Or SDK instrumentation
+end note
+
+@enduml
+
+' ============================================================================
+' DETAILED COMPONENT DIAGRAM - DATA INGESTION
+' ============================================================================
+
+@startuml Data Ingestion - Component Details
+!theme plain
+
+package "Data Ingestion Service" {
+    
+    component "API Layer" {
+        [Connector\nManagement API] as ConnectorAPI
+        [Ingestion Job API] as JobAPI
+        [Status Monitoring API] as StatusAPI
+    }
+    
+    component "Connector Framework" {
+        interface "IConnector" as IConn
+        [CSV Connector] as CSVConn
+        [S3 Connector] as S3Conn
+        [RDBMS Connector] as DBConn
+        [REST API Connector] as RESTConn
+        [Kafka Connector] as KafkaConn
+        [Custom Connector\nPlugin Loader] as PluginLoader
+    }
+    
+    component "Processing Engine" {
+        [Job Queue\n(Celery)] as Queue
+        [Worker Pool] as Workers
+        [Schema Detector] as SchemaDetector
+        [Data Validator] as Validator
+        [Partitioner] as Partitioner
+        [Deduplicator] as Dedup
+    }
+    
+    component "Storage Manager" {
+        [Snapshot Manager] as SnapshotMgr
+        [Metadata Writer] as MetaWriter
+        [Compression Handler] as Compressor
+    }
+    
+    database "Connector Config DB" as ConfigDB
+    database "Job State DB" as StateDB
+    queue "Dead Letter Queue" as DLQ
+}
+
+IConn <|.. CSVConn
+IConn <|.. S3Conn
+IConn <|.. DBConn
+IConn <|.. RESTConn
+IConn <|.. KafkaConn
+
+ConnectorAPI --> PluginLoader : Register
+JobAPI --> Queue : Enqueue
+Queue --> Workers : Dispatch
+
+Workers --> CSVConn : Execute
+Workers --> S3Conn : Execute
+Workers --> DBConn : Execute
+Workers --> RESTConn : Execute
+Workers --> KafkaConn : Execute
+
+Workers --> SchemaDetector : Infer Schema
+Workers --> Validator : Validate Data
+Workers --> Partitioner : Partition
+Workers --> Dedup : Deduplicate
+
+Workers --> SnapshotMgr : Save Snapshot
+SnapshotMgr --> Compressor : Compress
+SnapshotMgr --> MetaWriter : Write Metadata
+
+Workers --> StateDB : Update Status
+Workers ..> DLQ : Failed Jobs
+
+StatusAPI --> StateDB : Query Status
+
+note right of SchemaDetector
+  **Inference Strategy:**
+  - Sample 1000 rows
+  - Statistical type detection
+  - Date format recognition
+  - Enum detection (cardinality < 50)
+  - Accuracy target: 95%+
+end note
+
+note right of Dedup
+  **Deduplication:**
+  - Hash-based (configurable keys)
+  - Sliding window for streams
+  - Configurable strategy:
+    * Keep first
+    * Keep last
+    * Merge
+end note
+
+@enduml
+
+' ============================================================================
+' DEPLOYMENT ARCHITECTURE - KUBERNETES
+' ============================================================================
+
+@startuml Deployment Architecture - Kubernetes
+!theme plain
+
+cloud "AWS/GCP/Azure" {
+    
+    package "Kubernetes Cluster" {
+        
+        package "Namespace: ingress" {
+            node "Ingress Controller" {
+                [NGINX\nIngress] as Ingress
+                [Cert Manager] as CertMgr
+            }
+        }
+        
+        package "Namespace: platform" {
+            
+            node "API Gateway Pod" {
+                [Kong\nGateway] as Kong
+                [Auth Sidecar] as AuthSidecar
+            }
+            
+            node "Ingestion Pods\n(3 replicas)" {
+                [Ingestion\nService] as Ing1
+                [Ingestion\nService] as Ing2
+                [Ingestion\nService] as Ing3
+            }
+            
+            node "Catalog Pods\n(2 replicas)" {
+                [Catalog\nService] as Cat1
+                [Catalog\nService] as Cat2
+            }
+            
+            node "Query Engine Pods\n(5 replicas)" {
+                [Presto\nCoordinator] as PrestoCoord
+                [Presto\nWorker] as Worker1
+                [Presto\nWorker] as Worker2
+                [Presto\nWorker] as Worker3
+                [Presto\nWorker] as Worker4
+            }
+            
+            node "ML Training Pods\n(GPU enabled)" {
+                [Model\nTraining] as MLPod
+            }
+            
+            node "Airflow Pods" {
+                [Airflow\nScheduler] as AirflowSched
+                [Airflow\nWebserver] as AirflowWeb
+                [Airflow\nWorker] as AirflowWorker
+            }
+        }
+        
+        package "Namespace: data" {
+            node "PostgreSQL StatefulSet" {
+                database "Postgres\nPrimary" as PGPrimary
+                database "Postgres\nReplica 1" as PGReplica1
+                database "Postgres\nReplica 2" as PGReplica2
+            }
+            
+            node "Redis StatefulSet" {
+                database "Redis\nMaster" as RedisMaster
+                database "Redis\nSlave" as RedisSlave
+            }
+            
+            node "Kafka StatefulSet" {
+                queue "Kafka\nBroker 1" as Kafka1
+                queue "Kafka\nBroker 2" as Kafka2
+                queue "Kafka\nBroker 3" as Kafka3
+            }
+        }
+        
+        package "Namespace: monitoring" {
+            node "Observability Stack" {
+                [Prometheus] as Prom
+                [Grafana] as Graf
+                [Jaeger] as Jaeg
+                [ELK Stack] as ELKStack
+            }
+        }
+        
+        package "Storage" {
+            storage "Persistent Volumes\n(EBS/GCP PD)" as PV
+            storage "S3/GCS Buckets" as S3
+        }
+    }
+    
+    cloud "External Services" {
+        [AWS RDS] as RDS
+        [AWS S3] as ExtS3
+        [CloudWatch] as CW
+    }
+}
+
+Ingress --> Kong
+Kong --> Ing1
+Kong --> Ing2
+Kong --> Ing3
+Kong --> Cat1
+Kong --> Cat2
+Kong --> PrestoCoord
+
+Ing1 --> Kafka1
+Cat1 --> PGPrimary
+PrestoCoord --> Worker1
+PrestoCoord --> Worker2
+PrestoCoord --> Worker3
+PrestoCoord --> Worker4
+
+PGPrimary --> PGReplica1
+PGPrimary --> PGReplica2
+RedisMaster --> RedisSlave
+
+PGPrimary --> PV : Mount
+Kafka1 --> PV : Mount
+Ing1 --> S3 : Write
+MLPod --> ExtS3 : Model Artifacts
+
+Ing1 --> Prom : Metrics
+Cat1 --> Prom : Metrics
+Prom --> Graf : Visualize
+
+note right of Kong
+  **Scaling Rules:**
+  - HPA: 2-10 replicas
+  - CPU target: 70%
+  - Memory target: 80%
+end note
+
+note right of MLPod
+  **GPU Training:**
+  - Node selector: gpu=true
+  - Resource limits:
+    * nvidia.com/gpu: 1
+    * memory: 32Gi
+end note
+
+@enduml
+
+' ============================================================================
+' SEQUENCE DIAGRAM - DATA INGESTION FLOW
+' ============================================================================
+
+@startuml Data Ingestion Flow - Sequence Diagram
+!theme plain
+autonumber
+
+actor User
+participant "Web App" as WebApp
+participant "API Gateway" as Gateway
+participant "Auth Service" as Auth
+participant "Ingestion API" as IngAPI
+participant "Batch Processor" as Batch
+participant "S3 Connector" as S3Conn
+participant "Schema Engine" as Schema
+participant "Data Lake" as Lake
+participant "Catalog API" as Catalog
+participant "Event Bus" as EventBus
+participant "Lineage Tracker" as Lineage
+
+User -> WebApp : Upload CSV / Configure S3
+activate WebApp
+
+WebApp -> Gateway : POST /api/v1/connectors\n{type: "s3", config: {...}}
+activate Gateway
+
+Gateway -> Auth : Validate JWT Token
+activate Auth
+Auth --> Gateway : Token Valid + User Permissions
+deactivate Auth
+
+Gateway -> IngAPI : Forward Request
+activate IngAPI
+
+IngAPI -> IngAPI : Validate Connector Config
+IngAPI -> Batch : Create Ingestion Job
+activate Batch
+
+Batch -> S3Conn : Initialize Connector
+activate S3Conn
+
+S3Conn -> S3Conn : Validate Credentials
+S3Conn -> S3Conn : List Files
+
+alt Success
+    S3Conn --> Batch : Connector Ready
+    Batch -> IngAPI : Job ID: job-12345
+    deactivate S3Conn
+    
+    IngAPI --> Gateway : 202 Accepted\n{job_id: "job-12345", status: "pending"}
+    deactivate IngAPI
+    
+    Gateway --> WebApp : Response
+    deactivate Gateway
+    
+    WebApp --> User : Show Job Status
+    deactivate WebApp
+    
+    == Async Processing ==
+    
+    Batch -> S3Conn : Fetch Data
+    activate S3Conn
+    S3Conn --> Batch : Data Stream
+    deactivate S3Conn
+    
+    Batch -> Schema : Infer Schema (sample 1000 rows)
+    activate Schema
+    Schema -> Schema : Type Detection\nDate Format Recognition\nEnum Detection
+    Schema --> Batch : Schema Definition\n{columns: [{name, type, nullable}]}
+    deactivate Schema
+    
+    Batch -> Batch : Validate Data\nPartition by Date\nDeduplicate
+    
+    Batch -> Lake : Write Raw Data\nPath: s3://lake/raw/dataset-id/snapshot-sha256/
+    activate Lake
+    Lake --> Batch : Write Success
+    deactivate Lake
+    
+    Batch -> Catalog : Register Dataset\n{dataset_id, schema, snapshot_id, location}
+    activate Catalog
+    Catalog -> Catalog : Store Metadata
+    Catalog --> Batch : Registered
+    deactivate Catalog
+    
+    Batch -> EventBus : Publish Event\n{type: "data.ingested", dataset_id, snapshot_id}
+    activate EventBus
+    
+    EventBus -> Lineage : Forward Event
+    activate Lineage
+    Lineage -> Lineage : Build Lineage Graph
+    deactivate Lineage
+    
+    deactivate EventBus
+    
+    Batch -> Batch : Update Job Status: "completed"
+    deactivate Batch
+    
+    == User Polls Status ==
+    
+    User -> WebApp : Check Job Status
+    activate WebApp
+    WebApp -> Gateway : GET /api/v1/ingest/status/job-12345
+    activate Gateway
+    Gateway -> IngAPI : Forward
+    activate IngAPI
+    IngAPI --> Gateway : {status: "completed", dataset_id, record_count}
+    deactivate IngAPI
+    Gateway --> WebApp : Response
+    deactivate Gateway
+    WebApp --> User : Show Success + Dataset Link
+    deactivate WebApp
+    
+else Failure
+    S3Conn --> Batch : Error: Invalid Credentials
+    Batch -> Batch : Retry 3x with Backoff
+    Batch -> Batch : Update Job Status: "failed"
+    Batch --> IngAPI : Job Failed
+    IngAPI --> Gateway : 400 Bad Request\n{error: "Invalid S3 credentials"}
+    Gateway --> WebApp : Error Response
+    WebApp --> User : Show Error Message
+end
+
+@enduml
+
+' ============================================================================
+' SEQUENCE DIAGRAM - ML MODEL TRAINING FLOW
+' ============================================================================
+
+@startuml ML Model Training Flow - Sequence Diagram
+!theme plain
+autonumber
+
+actor "Data Scientist" as DS
+participant "Jupyter\nNotebook" as Jupyter
+participant "Feature Store\nAPI" as FeatureStore
+participant "Model Training\nService" as Training
+participant "Feature Store\nDB" as FeatureDB
+participant "Data Warehouse" as DW
+participant "Model Registry" as Registry
+participant "Model Storage\n(S3)" as S3
+participant "Event Bus" as EventBus
+participant "Experiment\nTracker" as Experiment
+
+DS -> Jupyter : Define Features\n& Training Config
+activate Jupyter
+
+Jupyter -> FeatureStore : POST /api/v1/features/sets\n{features: ["f1", "f2", "f3"]}
+activate FeatureStore
+
+FeatureStore -> FeatureDB : Check Feature Availability
+activate FeatureDB
+FeatureDB --> FeatureStore : Features Exist
+deactivate FeatureDB
+
+FeatureStore -> DW : Execute Feature Queries\n(Materialized Views)
+activate DW
+DW --> FeatureStore : Feature Data (Parquet)
+deactivate DW
+
+FeatureStore --> Jupyter : Feature Set Ready\n{feature_set_id: "fs-789"}
+deactivate FeatureStore
+
+Jupyter -> Training : POST /api/v1/models/train\n{model_type: "xgboost",\nfeature_set_id: "fs-789",\nhyperparams: {...}}
+activate Training
+
+Training -> Training : Validate Config\nSplit Train/Test
+
+Training -> FeatureStore : GET /api/v1/features/fs-789/data
+activate FeatureStore
+FeatureStore --> Training : Training Data
+deactivate FeatureStore
+
+Training -> Experiment : Create Experiment\n{experiment_id: "exp-456"}
+activate Experiment
+Experiment --> Training : Experiment Tracked
+deactivate Experiment
+
+Training -> Training : Train Model\n(XGBoost with 100 trees)
+
+loop Cross-Validation (5 folds)
+    Training -> Training : Train on Fold N
+    Training -> Training : Evaluate on Fold N
+    Training -> Experiment : Log Metrics\n{fold: N, accuracy: 0.89}
+    activate Experiment
+    deactivate Experiment
+end
+
+Training -> Training : Calculate Final Metrics\n{accuracy: 0.89, f1: 0.87, auc: 0.92}
+
+Training -> S3 : Save Model Artifact\nPath: s3://models/churn-v3/model.pkl
+activate S3
+S3 --> Training : Upload Complete
+deactivate S3
+
+Training -> Registry : Register Model\n{model_id: "churn-v3",\nartifact_uri: "s3://...",\nmetrics: {...}}
+activate Registry
+Registry -> Registry : Store Metadata\nVersion: 3.0.0
+Registry --> Training : Model Registered
+deactivate Registry
+
+Training -> EventBus : Publish Event\n{type: "model.trained",\nmodel_id: "churn-v3"}
+activate EventBus
+EventBus --> Training : Event Published
+deactivate EventBus
+
+Training --> Jupyter : Training Complete\n{model_id: "churn-v3",\nmetrics: {...}}
+deactivate Training
+
+Jupyter --> DS : Show Results\n& Model Metrics
+deactivate Jupyter
+
+== Model Deployment ==
+
+DS -> Registry : PATCH /api/v1/models/churn-v3\n{deployment_status: "production"}
+activate Registry
+Registry -> Registry : Update Status
+Registry -> EventBus : Publish Event\n{type: "model.deployed"}
+activate EventBus
+deactivate EventBus
+Registry --> DS : Deployment Scheduled
+deactivate Registry
+
+@enduml
+
+' ============================================================================
+' DATA FLOW DIAGRAM
+' ============================================================================
+
+@startuml Data Flow Diagram
+!theme plain
+
+rectangle "Data Sources" {
+    (RDBMS) as DB
+    (REST APIs) as API
+    (CSV Files) as CSV
+    (Streaming\nKafka) as Stream
+    (Cloud Storage) as Cloud
+}
+
+rectangle "Ingestion Layer" {
+    (Batch\nIngestion) as BatchIng
+    (Stream\nIngestion) as StreamIng
+}
+
+rectangle "Storage Layer" {
+    database "Raw Data Lake\n(Immutable)" as RawLake
+    database "Staged Data\n(Cleansed)" as StagedData
+    database "Data Warehouse\n(Curated)" as DW
+    database "Feature Store" as FS
+}
+
+rectangle "Processing Layer" {
+    (Data Wrangling) as Wrangle
+    (SQL Query) as SQL
+    (Transformations) as Transform
+    (Feature\nEngineering) as FeatEng
+}
+
+rectangle "Analytics Layer" {
+    (Dashboards) as Dash
+    (Reports) as Report
+    (Forecasting) as Forecast
+    (ML Models) as ML
+    (Simulations) as Sim
+}
+
+rectangle "Consumption Layer" {
+    (Web UI) as Web
+    (Mobile App) as Mobile
+    (BI Tools) as BI
+    (API Clients) as APIClient
+}
+
+' Data Flow
+DB --> BatchIng : Extract
+API --> BatchIng : Extract
+CSV --> BatchIng : Upload
+Stream --> StreamIng : Consume
+Cloud --> BatchIng : Sync
+
+BatchIng --> RawLake : Store Raw
+StreamIng --> RawLake : Store Raw
+
+RawLake --> Wrangle : Read
+Wrangle --> StagedData : Write Cleansed
+
+StagedData --> Transform : Read
+Transform --> DW : Write Curated
+
+DW --> SQL : Query
+DW --> FeatEng : Source Data
+FeatEng --> FS : Write Features
+
+FS --> ML : Train
+FS --> Forecast : Train
+DW --> Dash : Query
+DW --> Report : Query
+
+ML --> Sim : Scenario Modeling
+DW --> Sim : Historical Data
+
+Dash --> Web : Render
+Report --> Web : Download
+Forecast --> Web : Visualize
+Sim --> Web : Results
+
+Dash --> Mobile : Render
+Report --> BI : Export
+DW --> APIClient : Query via API
+
+note right of RawLake
+  **Data Retention:**
+  - Raw: 90 days
+  - Staged: 1 year
+  - Curated: Indefinite
+  - Snapshots: SHA-256 hashed
+end note
+
+note right of FS
+  **Feature Store:**
+  - Online features: Redis
+  - Offline features: Parquet
+  - Point-in-time correctness
+  - Feature versioning
+end note
+
+@enduml
+
+' ============================================================================
+' SECURITY ARCHITECTURE
+' ============================================================================
+
+@startuml Security Architecture
+!theme plain
+
+package "Security Layers" {
+    
+    rectangle "Network Security" {
+        [WAF\n(CloudFlare/AWS WAF)] as WAF
+        [DDoS Protection] as DDoS
+        [VPC/Private Network] as VPC
+        [Network Policies] as NetPol
+    }
+    
+    rectangle "Authentication & Authorization" {
+        [OAuth2 Provider\n(Keycloak)] as OAuth
+        [JWT Token Manager] as JWT
+        [MFA Service] as MFA
+        [RBAC Engine] as RBAC
+        [Policy Engine\n(OPA)] as OPA
+    }
+    
+    rectangle "Data Protection" {
+        [Encryption at Rest\n(AES-256)] as EncryptRest
+        [Encryption in Transit\n(TLS 1.3)] as EncryptTransit
+        [PII Detector] as PIIDetect
+        [Data Masking] as Masking
+        [Tokenization] as Token
+        [Key Management\n(KMS/Vault)] as KMS
+    }
+    
+    rectangle "Audit & Compliance" {
+        [Audit Logger] as Audit
+        [Access Logs] as AccessLog
+        [Change Tracking] as ChangeTrack
+        [Compliance Reporter\n(GDPR/CCPA)] as Compliance
+    }
+    
+    rectangle "Secrets Management" {
+        [HashiCorp Vault] as Vault
+        [Secrets Rotation] as Rotation
+        [Credential Store] as CredStore
+    }
+    
+    rectangle "Threat Detection" {
+        [Intrusion Detection\n(IDS)] as IDS
+        [Anomaly Detection] as Anomaly
+        [SIEM\n(Splunk)] as SIEM
+        [Vulnerability Scanner] as VulnScan
+    }
+}
+
+actor User
+participant "Client App" as Client
+participant "API Gateway" as Gateway
+participant "Backend Service" as Backend
+database "Database" as DB
+
+User -> Client : Login
+Client -> WAF : Request
+WAF -> DDoS : Check
+DDoS -> Gateway : Forward
+
+Gateway -> OAuth : Authenticate
+OAuth -> MFA : Verify 2FA
+MFA --> OAuth : Verified
+OAuth -> JWT : Generate Token
+JWT --> Gateway : Token
+
+Gateway -> RBAC : Check Permissions
+RBAC -> OPA : Evaluate Policy
+OPA --> RBAC : Allow/Deny
+
+Gateway -> Backend : Authorized Request
+Backend -> PIIDetect : Scan Data
+PIIDetect -> Masking : Mask Sensitive Data
+
+Backend -> DB : Query
+DB -> EncryptRest : Decrypt
+EncryptRest --> Backend : Data
+
+Backend -> Audit : Log Access
+Backend -> AccessLog : Log Request
+
+Backend --> Gateway : Response
+Gateway -> EncryptTransit : Encrypt
+EncryptTransit --> Client : HTTPS Response
+
+Backend -> Vault : Fetch Secrets
+Vault --> Backend : Credentials
+
+IDS -> SIEM : Send Alerts
+Anomaly -> SIEM : Suspicious Activity
+VulnScan -> SIEM : Vulnerabilities
+
+note right of RBAC
+  **Roles:**
+  - Admin: Full access
+  - Data Engineer: Ingestion, Transform
+  - Analyst: Read-only queries
+  - ML Engineer: Model training
+  - Viewer: Dashboard access only
+end note
+
+note right of Compliance
+  **GDPR Requirements:**
+  - Right to be forgotten
+  - Data portability
+  - Consent management
+  - Breach notification (72h)
+end note
+
+@enduml
+
+' ============================================================================
+' CI/CD PIPELINE
+' ============================================================================
+
+@startuml CI/CD Pipeline
+!theme plain
+
+|Developer|
+start
+:Commit Code;
+:Push to Git;
+
+|CI Server|
+:Trigger Build\n(GitHub Actions/Jenkins);
+:Checkout Code;
+:Install Dependencies;
+
+fork
+    :Run Linters\n(pylint/eslint);
+fork again
+    :Run Unit Tests\n(pytest/jest);
+fork again
+    :Security Scan\n(Snyk/SonarQube);
+fork again
+    :Build Docker Image;
+end fork
+
+if (All Checks Pass?) then (yes)
+    :Tag Image\nv1.2.3;
+    :Push to Registry\n(ECR/GCR);
+    
+    |CD Server|
+    :Deploy to Dev Environment;
+    :Run Integration Tests;
+    
+    if (Integration Tests Pass?) then (yes)
+        :Deploy to Staging;
+        :Run E2E Tests;
+        :Run Performance Tests;
+        
+        if (All Tests Pass?) then (yes)
+            :Create Release Candidate;
+            
+            |Manual Approval|
+            :Review & Approve;
+            
+            if (Approved?) then (yes)
+                |CD Server|
+                :Deploy to Production\n(Blue-Green);
+                :Run Smoke Tests;
+                
+                if (Smoke Tests Pass?) then (yes)
+                    :Switch Traffic\n100% to New Version;
+                    :Monitor Metrics\n(15 minutes);
+                    
+                    if (Metrics Healthy?) then (yes)
+                        :Mark Deployment Success;
+                        :Notify Team (Slack);
+                        stop
+                    else (no)
+                        :Auto Rollback;
+                        :Alert On-Call;
+                        stop
+                    endif
+                else (no)
+                    :Rollback Deployment;
+                    :Alert Team;
+                    stop
+                endif
+            else (no)
+                :Cancel Deployment;
+                stop
+            endif
+        else (no)
+            :Fail Build;
+            :Notify Developer;
+            stop
+        endif
+    else (no)
+        :Fail Build;
+        :Notify Developer;
+        stop
+    endif
+else (no)
+    :Fail Build;
+    :Send Report;
+    stop
+endif
+
+@enduml
+
+@startuml
+'End of diagrams
+@enduml
